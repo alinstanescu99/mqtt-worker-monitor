@@ -32,24 +32,30 @@ def test_credentials_are_stable_and_only_known_workers_are_provisioned(tmp_path)
         unauthorized = client.post("/internal/workers/worker-1/credentials")
         first = client.post("/internal/workers/worker-1/credentials", headers=headers)
         second = client.post("/internal/workers/worker-1/credentials", headers=headers)
+        another_worker = client.post(
+            "/internal/workers/worker-2/credentials",
+            headers=headers,
+        )
         invalid = client.post("/internal/workers/worker-6/credentials", headers=headers)
 
     assert unauthorized.status_code == 401
     assert first.status_code == 200
     assert first.json()["username"] == "worker-1"
     assert first.json()["password"] == second.json()["password"]
+    assert another_worker.status_code == 200
+    assert another_worker.json()["password"] != first.json()["password"]
     assert admin.users["worker-1"] == first.json()["password"]
     assert invalid.status_code == 404
 
 
-def test_event_store_preserves_payload_and_returns_oldest_first(tmp_path):
-    store = CredentialStore(str(tmp_path / "state.db"))
-    store.add_event("workers/worker-1/inbox", '{"text":"hello"}', 1, False)
+def test_health_route_stays_available_without_browser_interface(tmp_path):
+    app = create_app(
+        CredentialStore(str(tmp_path / "state.db")),
+        FakeAdmin(),
+        FakeMonitor(),
+    )
 
-    events = store.list_events()
-
-    assert len(events) == 1
-    assert events[0]["topic"] == "workers/worker-1/inbox"
-    assert events[0]["payload"] == '{"text":"hello"}'
-    assert events[0]["qos"] == 1
-    assert events[0]["retained"] == 0
+    with TestClient(app) as client:
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/").status_code == 404
+        assert client.get("/docs").status_code == 404

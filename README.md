@@ -1,9 +1,9 @@
 # MQTT Worker Monitor
 
 Demo de comunicare worker-to-worker prin MQTT: EMQX 5, un server FastAPI care
-creează utilizatori MQTT individuali pentru fiecare worker și un dashboard web
-care afișează publish-urile și permite trimiterea de mesaje. Compose pornește un
-broker, serverul și cinci workeri (`worker-1` ... `worker-5`).
+creează utilizatori MQTT individuali pentru fiecare worker și cinci workeri
+(`worker-1` ... `worker-5`). Nu există interfață în browser; serverul și workerii
+afișează mesajele în logurile Docker.
 
 ## Pornire locală
 
@@ -14,10 +14,14 @@ Copy-Item .env.example .env
 docker compose up --build
 ```
 
-Deschide dashboard-ul la <http://localhost:8000>. Mesajele se rotesc între
-workeri la fiecare cinci secunde; poți trimite și manual din interfață.
-Dashboard-ul EMQX este la <http://localhost:18083>, portul MQTT la `localhost:1883`.
-Porturile publicate în Compose sunt legate doar de `127.0.0.1`.
+Mesajele se rotesc între workeri la fiecare cinci secunde. Pentru a le urmări:
+
+```powershell
+docker compose logs -f server worker-1 worker-2 worker-3 worker-4 worker-5
+```
+
+Portul MQTT este publicat doar pe `127.0.0.1:1883`; interfața de administrare
+EMQX rămâne accesibilă doar din rețeaua Docker.
 
 Serverul administrează autentificarea EMQX prin API-ul de administrare. La
 prima pornire configurează un authenticator cu built-in database și generează
@@ -39,11 +43,12 @@ python -m pytest
 ```
 
 Testele unitare verifică alocarea repetabilă a credential-urilor, respingerea
-worker-ilor necunoscuți și păstrarea mesajelor în jurnal. Workflow-ul GitHub
+worker-ilor necunoscuți și disponibilitatea endpoint-ului de sănătate fără UI.
+Workflow-ul GitHub
 Actions rulează aceleași teste la push și pull request.
 
 ## Structură
 
-- `server/`: API de control, provisionare EMQX, stocare evenimente și dashboard.
+- `server/`: API intern de provisionare EMQX și jurnalizarea mesajelor.
 - `worker/`: client MQTT cu autentificare unică și mesaje către următorul worker.
 - `docker-compose.yml`: broker, server și cinci servicii worker.

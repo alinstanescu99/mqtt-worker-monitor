@@ -6,7 +6,6 @@ services:
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_API_PASSWORD:-local-only-change-me}
     ports:
       - "127.0.0.1:1883:1883"
-      - "127.0.0.1:18083:18083"
     volumes:
       - emqx_data:/opt/emqx/data
     healthcheck:
@@ -28,8 +27,6 @@ services:
       MQTT_MONITOR_PASSWORD: ${MQTT_MONITOR_PASSWORD:-local-monitor-change-me}
       WORKER_PROVISION_TOKEN: ${WORKER_PROVISION_TOKEN:-local-provision-change-me}
       DATABASE_PATH: /data/state.db
-    ports:
-      - "127.0.0.1:8000:8000"
     volumes:
       - server_data:/data
     depends_on:

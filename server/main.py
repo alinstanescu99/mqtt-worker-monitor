@@ -1,23 +1,17 @@
 from __future__ import annotations
 
-import json
 import logging
 import os
 import secrets
 import sqlite3
 import threading
-import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 from urllib.parse import quote
 
 import httpx
 import paho.mqtt.client as mqtt
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("mqtt-worker-monitor")
@@ -26,7 +20,7 @@ DATABASE_PATH = os.getenv("DATABASE_PATH", "data/state.db")
 WORKER_COUNT = 5
 MQTT_HOST = os.getenv("MQTT_HOST", "localhost")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-MONITOR_USER = "dashboard_monitor"
+MONITOR_USER = "message_monitor"
 WORKER_PROVISION_TOKEN = os.getenv("WORKER_PROVISION_TOKEN", "local-provision-change-me")
 
 
@@ -38,11 +32,6 @@ class CredentialStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS credentials "
                 "(worker_id TEXT PRIMARY KEY, username TEXT NOT NULL, password TEXT NOT NULL)"
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS events "
-                "(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, "
-                "topic TEXT NOT NULL, payload TEXT NOT NULL, qos INTEGER NOT NULL, retained INTEGER NOT NULL)"
             )
 
     def get_or_create(self, worker_id: str) -> tuple[str, str]:
@@ -60,29 +49,6 @@ class CredentialStore:
                 (worker_id, username, password),
             )
             return username, password
-
-    def add_event(self, topic: str, payload: str, qos: int, retained: bool) -> None:
-        timestamp = datetime.now(timezone.utc).isoformat()
-        with sqlite3.connect(self.path) as connection:
-            connection.execute(
-                "INSERT INTO events (timestamp, topic, payload, qos, retained) VALUES (?, ?, ?, ?, ?)",
-                (timestamp, topic, payload, qos, int(retained)),
-            )
-            connection.execute(
-                "DELETE FROM events WHERE id NOT IN "
-                "(SELECT id FROM events ORDER BY id DESC LIMIT 500)"
-            )
-
-    def list_events(self, limit: int = 100) -> list[dict[str, Any]]:
-        with sqlite3.connect(self.path) as connection:
-            connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                "SELECT timestamp, topic, payload, qos, retained FROM events "
-                "ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [dict(row) for row in reversed(rows)]
-
 
 class EMQXAdmin:
     def __init__(self):
@@ -135,12 +101,10 @@ class EMQXAdmin:
 
 
 class MQTTMonitor:
-    def __init__(self, store: CredentialStore, password: str):
-        self.store = store
-        self.password = password
+    def __init__(self, password: str):
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
-            client_id="dashboard-monitor",
+            client_id="mqtt-monitor",
             protocol=mqtt.MQTTv311,
         )
         self.client.username_pw_set(MONITOR_USER, password)
@@ -169,7 +133,7 @@ class MQTTMonitor:
                         break
                 self.client.loop_stop()
             except (OSError, mqtt.MQTTException):
-                logger.exception("Could not connect the dashboard monitor to EMQX")
+                logger.exception("Could not connect the message monitor to EMQX")
                 self.stopping.wait(3)
 
     def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
@@ -179,17 +143,13 @@ class MQTTMonitor:
         client.subscribe("workers/#", qos=1)
 
     def _on_message(self, client, userdata, message) -> None:
-        self.store.add_event(
+        logger.info(
+            "MQTT received topic=%s qos=%s retained=%s payload=%s",
             message.topic,
-            message.payload.decode("utf-8", errors="replace"),
             message.qos,
             message.retain,
+            message.payload.decode("utf-8", errors="replace"),
         )
-
-
-class MessageRequest(BaseModel):
-    target: str
-    text: str = Field(min_length=1, max_length=1000)
 
 
 def create_app(
@@ -200,7 +160,6 @@ def create_app(
     state_store = store or CredentialStore(DATABASE_PATH)
     emqx_admin = admin or EMQXAdmin()
     monitor_client = monitor or MQTTMonitor(
-        state_store,
         os.getenv("MQTT_MONITOR_PASSWORD", "local-monitor-change-me"),
     )
 
@@ -219,14 +178,16 @@ def create_app(
         yield
         monitor_client.stop()
 
-    app = FastAPI(title="MQTT Worker Monitor", lifespan=lifespan)
+    app = FastAPI(
+        title="MQTT Worker Monitor",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.store = state_store
     app.state.admin = emqx_admin
     app.state.monitor = monitor_client
-
-    @app.get("/", include_in_schema=False)
-    def dashboard():
-        return FileResponse(Path(__file__).parent / "templates" / "index.html")
 
     @app.get("/health")
     def health():
@@ -255,49 +216,6 @@ def create_app(
             "mqtt_host": MQTT_HOST,
             "mqtt_port": MQTT_PORT,
         }
-
-    @app.get("/api/events")
-    def events(limit: int = 100):
-        if not 1 <= limit <= 500:
-            raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
-        return {"events": state_store.list_events(limit)}
-
-    @app.post("/api/messages")
-    def send_message(request: MessageRequest):
-        valid_workers = {f"worker-{number}" for number in range(1, WORKER_COUNT + 1)}
-        if request.target not in valid_workers:
-            raise HTTPException(status_code=404, detail="Unknown worker")
-        try:
-            publisher = mqtt.Client(
-                mqtt.CallbackAPIVersion.VERSION2,
-                client_id=f"dashboard-publisher-{secrets.token_hex(4)}",
-                protocol=mqtt.MQTTv311,
-            )
-            publisher.username_pw_set(
-                MONITOR_USER,
-                os.getenv("MQTT_MONITOR_PASSWORD", "local-monitor-change-me"),
-            )
-            publisher.connect(MQTT_HOST, MQTT_PORT, keepalive=10)
-            publisher.loop_start()
-            payload = json.dumps(
-                {
-                    "id": secrets.token_hex(8),
-                    "sender": "dashboard",
-                    "target": request.target,
-                    "text": request.text,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-            result = publisher.publish(f"workers/{request.target}/inbox", payload, qos=1)
-            result.wait_for_publish(timeout=5)
-            publisher.disconnect()
-            publisher.loop_stop()
-            if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                raise RuntimeError(f"MQTT publish failed with code {result.rc}")
-        except (OSError, RuntimeError) as error:
-            logger.exception("Could not publish dashboard message")
-            raise HTTPException(status_code=503, detail="Could not publish message") from error
-        return {"status": "sent", "target": request.target}
 
     return app
 
