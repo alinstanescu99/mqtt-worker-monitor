@@ -9,7 +9,6 @@ services:
       - "127.0.0.1:18083:18083"
     volumes:
       - emqx_data:/opt/emqx/data
-      - ./emqx/emqx.conf:/opt/emqx/etc/base.hocon:ro
     healthcheck:
       test: ["CMD", "bash", "-c", "emqx_ctl status"]
       interval: 10s

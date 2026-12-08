@@ -46,5 +46,4 @@ Actions rulează aceleași teste la push și pull request.
 
 - `server/`: API de control, provisionare EMQX, stocare evenimente și dashboard.
 - `worker/`: client MQTT cu autentificare unică și mesaje către următorul worker.
-- `emqx/`: configurarea built-in authentication.
 - `docker-compose.yml`: broker, server și cinci servicii worker.
