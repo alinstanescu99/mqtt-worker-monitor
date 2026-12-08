@@ -54,8 +54,8 @@ class EMQXAdmin:
     def __init__(self):
         self.base_url = os.getenv("EMQX_API_URL", "http://localhost:18083/api/v5")
         self.auth = (
-            os.getenv("EMQX_API_USER", "admin"),
-            os.getenv("EMQX_API_PASSWORD", "local-only-change-me"),
+            os.getenv("EMQX_API_USER", "mqtt-monitor-api"),
+            os.getenv("EMQX_API_PASSWORD", "local-only-change-me-0123456789abcdef"),
         )
         self.authenticator_id: str | None = None
 
@@ -74,6 +74,10 @@ class EMQXAdmin:
                 "mechanism": "password_based",
                 "backend": "built_in_database",
                 "user_id_type": "username",
+                "password_hash_algorithm": {
+                    "name": "sha256",
+                    "salt_position": "suffix",
+                },
             },
             timeout=10,
         )

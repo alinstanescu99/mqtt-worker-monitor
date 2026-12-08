@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from main import CredentialStore, create_app
+from main import CredentialStore, EMQXAdmin, create_app
 
 
 class FakeAdmin:
@@ -59,3 +59,36 @@ def test_health_route_stays_available_without_browser_interface(tmp_path):
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/").status_code == 404
         assert client.get("/docs").status_code == 404
+
+
+def test_emqx_authenticator_creation_includes_required_hash_algorithm(monkeypatch):
+    created = {}
+
+    class FakeResponse:
+        def __init__(self, value):
+            self.value = value
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.value
+
+    def fake_get(url, auth, timeout):
+        return FakeResponse([])
+
+    def fake_post(url, auth, json, timeout):
+        created.update(json)
+        return FakeResponse({"id": "password_based:built_in_database"})
+
+    monkeypatch.setattr("main.httpx.get", fake_get)
+    monkeypatch.setattr("main.httpx.post", fake_post)
+
+    admin = EMQXAdmin()
+    admin.ensure_authenticator()
+
+    assert admin.authenticator_id == "password_based:built_in_database"
+    assert created["password_hash_algorithm"] == {
+        "name": "sha256",
+        "salt_position": "suffix",
+    }

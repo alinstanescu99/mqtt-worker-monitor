@@ -2,10 +2,12 @@ services:
   emqx:
     image: emqx/emqx:5.8
     environment:
-      EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_API_USER:-admin}
-      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_API_PASSWORD:-local-only-change-me}
+      EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/api_keys
     ports:
       - "127.0.0.1:1883:1883"
+    configs:
+      - source: emqx_api_key
+        target: /opt/emqx/api_keys
     volumes:
       - emqx_data:/opt/emqx/data
     healthcheck:
@@ -20,8 +22,8 @@ services:
       dockerfile: server/Dockerfile
     environment:
       EMQX_API_URL: http://emqx:18083/api/v5
-      EMQX_API_USER: ${EMQX_API_USER:-admin}
-      EMQX_API_PASSWORD: ${EMQX_API_PASSWORD:-local-only-change-me}
+      EMQX_API_USER: ${EMQX_API_USER:-mqtt-monitor-api}
+      EMQX_API_PASSWORD: ${EMQX_API_PASSWORD:-local-only-change-me-0123456789abcdef}
       MQTT_HOST: emqx
       MQTT_PORT: 1883
       MQTT_MONITOR_PASSWORD: ${MQTT_MONITOR_PASSWORD:-local-monitor-change-me}
@@ -89,3 +91,8 @@ services:
 volumes:
   emqx_data:
   server_data:
+
+configs:
+  emqx_api_key:
+    content: |
+      ${EMQX_API_USER:-mqtt-monitor-api}:${EMQX_API_PASSWORD:-local-only-change-me-0123456789abcdef}:administrator

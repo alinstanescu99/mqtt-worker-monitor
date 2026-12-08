@@ -23,10 +23,11 @@ docker compose logs -f server worker-1 worker-2 worker-3 worker-4 worker-5
 Portul MQTT este publicat doar pe `127.0.0.1:1883`; interfața de administrare
 EMQX rămâne accesibilă doar din rețeaua Docker.
 
-Serverul administrează autentificarea EMQX prin API-ul de administrare. La
-prima pornire configurează un authenticator cu built-in database și generează
-o parolă aleatoare per worker, stocată persistent în volumul `server_data`.
-Credential-urile worker-ilor se transmit doar prin rețeaua internă Docker.
+Compose configurează un API key EMQX la bootstrap; serverul îl folosește pentru
+API-ul de administrare și creează la prima pornire un authenticator cu built-in
+database. Pentru fiecare worker generează o parolă aleatoare, stocată persistent
+în volumul `server_data`. Credential-urile worker-ilor se transmit doar prin
+rețeaua internă Docker.
 Endpoint-ul intern de provisionare cere `WORKER_PROVISION_TOKEN`; schimbă și
 această valoare în `.env` înainte de a expune serverul.
 
