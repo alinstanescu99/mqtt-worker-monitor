@@ -55,6 +55,14 @@ demo local. Schimbă-le în `.env` înainte de a expune serviciile în afara ma�
 locale și nu comite fișierul `.env`. Nu expune EMQX Dashboard/API direct pe
 internet fără TLS, autentificare și reguli de rețea adecvate.
 
+## Acces la containerul Kali
+
+Helperul [`kali-ssh/`](./kali-ssh/) permite conectarea din Windows la containerul
+Docker existent `kali-ssh`, gestionat de proiectul `mg4-telegram-monitor`.
+Conexiunea folosește cheia SSH locală și portul `127.0.0.1:2222`; autentificarea
+prin parolă este dezactivată. Consultați README-ul folderului pentru PuTTY și
+PowerShell.
+
 ## Teste
 
 ```powershell
