@@ -1,9 +1,10 @@
 # MQTT Worker Monitor
 
-Demo de comunicare worker-to-worker prin MQTT: EMQX 5, un server FastAPI care
-creează utilizatori MQTT individuali pentru fiecare worker și cinci workeri
-(`worker-1` ... `worker-5`). Nu există interfață în browser; serverul și workerii
-afișează mesajele în logurile Docker.
+Demo de comunicare worker-to-worker prin MQTT: un cluster cu trei noduri EMQX 5,
+un load balancer HAProxy, un server FastAPI care creează utilizatori MQTT
+individuali pentru fiecare worker și cinci workeri (`worker-1` ... `worker-5`).
+Nu există interfață în browser; serverul și workerii afișează mesajele în
+logurile Docker.
 
 ## Pornire locală
 
@@ -14,27 +15,39 @@ Copy-Item .env.example .env
 docker compose up --build
 ```
 
-Mesajele se rotesc între workeri la fiecare cinci secunde. Pentru a le urmări:
+Mesajele se rotesc între workeri la fiecare cinci secunde. Verifică starea
+clusterului:
+
+```powershell
+docker compose exec emqx-1 emqx ctl cluster status
+```
+
+Ar trebui să apară toate cele trei noduri în `running_nodes`. Pentru a urmări
+mesajele:
 
 ```powershell
 docker compose logs -f server worker-1 worker-2 worker-3 worker-4 worker-5
 ```
 
-Portul MQTT este publicat doar pe `127.0.0.1:1883`; interfața de administrare
-EMQX rămâne accesibilă doar din rețeaua Docker.
+Portul MQTT este publicat doar pe `127.0.0.1:1883` prin HAProxy. HAProxy
+distribuie conexiunile MQTT către nodurile EMQX sănătoase. API-ul de administrare
+EMQX este echilibrat intern, dar nu este publicat pe host.
 
-Compose configurează un API key EMQX la bootstrap; serverul îl folosește pentru
-API-ul de administrare și creează la prima pornire un authenticator cu built-in
-database. Pentru fiecare worker generează o parolă aleatoare, stocată persistent
+Cele trei noduri folosesc discovery static, un cookie comun și volume de date
+separate. EMQX formează un singur cluster; serverul creează utilizatorul MQTT o
+singură dată prin API-ul clusterului, iar datele authenticatorului built-in sunt
+replicate de EMQX. Un API key identic este bootstrapped pe fiecare nod.
+
+Pentru fiecare worker, serverul generează o parolă aleatoare, stocată persistent
 în volumul `server_data`. Credential-urile worker-ilor se transmit doar prin
 rețeaua internă Docker.
 Endpoint-ul intern de provisionare cere `WORKER_PROVISION_TOKEN`; schimbă și
 această valoare în `.env` înainte de a expune serverul.
 
-Valorile din `.env.example` sunt exclusiv pentru demo local. Schimbă parolele
-în `.env` înainte de a expune serviciile în afara mașinii locale și nu comite
-fișierul `.env`. Nu expune EMQX Dashboard/API direct pe internet fără TLS,
-autentificare și reguli de rețea adecvate.
+Valorile din `.env.example`, inclusiv `EMQX_NODE_COOKIE`, sunt exclusiv pentru
+demo local. Schimbă-le în `.env` înainte de a expune serviciile în afara mașinii
+locale și nu comite fișierul `.env`. Nu expune EMQX Dashboard/API direct pe
+internet fără TLS, autentificare și reguli de rețea adecvate.
 
 ## Teste
 
@@ -52,4 +65,5 @@ Actions rulează aceleași teste la push și pull request.
 
 - `server/`: API intern de provisionare EMQX și jurnalizarea mesajelor.
 - `worker/`: client MQTT cu autentificare unică și mesaje către următorul worker.
-- `docker-compose.yml`: broker, server și cinci servicii worker.
+- `load-balancer/haproxy.cfg`: distribuie conexiunile MQTT și API între noduri.
+- `docker-compose.yml`: clusterul EMQX, load balancerul, serverul și workerii.

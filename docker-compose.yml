@@ -1,30 +1,106 @@
+x-emqx-common: &emqx-common
+  image: emqx/emqx:5.8
+  environment:
+    EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/api_keys
+    EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:-local-emqx-cluster-cookie-change-me}
+    EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+    EMQX_CLUSTER__STATIC__SEEDS: '["emqx@emqx-1.internal","emqx@emqx-2.internal","emqx@emqx-3.internal"]'
+  configs:
+    - source: emqx_api_key
+      target: /opt/emqx/api_keys
+  restart: unless-stopped
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >-
+        status="$$(emqx ctl cluster status)" &&
+        printf '%s' "$${status}" | grep -Fq 'stopped_nodes => []' &&
+        printf '%s' "$${status}" | grep -Fq 'emqx@emqx-1.internal' &&
+        printf '%s' "$${status}" | grep -Fq 'emqx@emqx-2.internal' &&
+        printf '%s' "$${status}" | grep -Fq 'emqx@emqx-3.internal'
+    interval: 10s
+    timeout: 5s
+    retries: 18
+    start_period: 30s
+
 services:
-  emqx:
-    image: emqx/emqx:5.8
+  emqx-1:
+    <<: *emqx-common
+    hostname: emqx-1.internal
     environment:
       EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/api_keys
+      EMQX_NODE__NAME: emqx@emqx-1.internal
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:-local-emqx-cluster-cookie-change-me}
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '["emqx@emqx-1.internal","emqx@emqx-2.internal","emqx@emqx-3.internal"]'
+    volumes:
+      - emqx_1_data:/opt/emqx/data
+    networks:
+      default:
+        aliases:
+          - emqx-1.internal
+
+  emqx-2:
+    <<: *emqx-common
+    hostname: emqx-2.internal
+    environment:
+      EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/api_keys
+      EMQX_NODE__NAME: emqx@emqx-2.internal
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:-local-emqx-cluster-cookie-change-me}
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '["emqx@emqx-1.internal","emqx@emqx-2.internal","emqx@emqx-3.internal"]'
+    volumes:
+      - emqx_2_data:/opt/emqx/data
+    networks:
+      default:
+        aliases:
+          - emqx-2.internal
+
+  emqx-3:
+    <<: *emqx-common
+    hostname: emqx-3.internal
+    environment:
+      EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/api_keys
+      EMQX_NODE__NAME: emqx@emqx-3.internal
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:-local-emqx-cluster-cookie-change-me}
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+      EMQX_CLUSTER__STATIC__SEEDS: '["emqx@emqx-1.internal","emqx@emqx-2.internal","emqx@emqx-3.internal"]'
+    volumes:
+      - emqx_3_data:/opt/emqx/data
+    networks:
+      default:
+        aliases:
+          - emqx-3.internal
+
+  load-balancer:
+    image: haproxy:2.9-alpine
     ports:
       - "127.0.0.1:1883:1883"
-    configs:
-      - source: emqx_api_key
-        target: /opt/emqx/api_keys
     volumes:
-      - emqx_data:/opt/emqx/data
+      - ./load-balancer/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      emqx-1:
+        condition: service_healthy
+      emqx-2:
+        condition: service_healthy
+      emqx-3:
+        condition: service_healthy
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD", "bash", "-c", "emqx_ctl status"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8404/"]
       interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 6
 
   server:
     build:
       context: .
       dockerfile: server/Dockerfile
     environment:
-      EMQX_API_URL: http://emqx:18083/api/v5
+      EMQX_API_URL: http://load-balancer:18083/api/v5
       EMQX_API_USER: ${EMQX_API_USER:-mqtt-monitor-api}
       EMQX_API_PASSWORD: ${EMQX_API_PASSWORD:-local-only-change-me-0123456789abcdef}
-      MQTT_HOST: emqx
+      MQTT_HOST: load-balancer
       MQTT_PORT: 1883
       MQTT_MONITOR_PASSWORD: ${MQTT_MONITOR_PASSWORD:-local-monitor-change-me}
       WORKER_PROVISION_TOKEN: ${WORKER_PROVISION_TOKEN:-local-provision-change-me}
@@ -32,7 +108,7 @@ services:
     volumes:
       - server_data:/data
     depends_on:
-      emqx:
+      load-balancer:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
@@ -89,7 +165,9 @@ services:
       WORKER_PROVISION_TOKEN: ${WORKER_PROVISION_TOKEN:-local-provision-change-me}
 
 volumes:
-  emqx_data:
+  emqx_1_data:
+  emqx_2_data:
+  emqx_3_data:
   server_data:
 
 configs:
