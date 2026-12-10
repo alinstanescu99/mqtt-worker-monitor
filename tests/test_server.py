@@ -22,7 +22,7 @@ class FakeMonitor:
         pass
 
 
-def test_credentials_are_stable_and_only_known_workers_are_provisioned(tmp_path):
+def test_credentials_rotate_on_login_and_only_known_workers_are_provisioned(tmp_path):
     store = CredentialStore(str(tmp_path / "state.db"))
     admin = FakeAdmin()
     app = create_app(store, admin, FakeMonitor())
@@ -41,11 +41,35 @@ def test_credentials_are_stable_and_only_known_workers_are_provisioned(tmp_path)
     assert unauthorized.status_code == 401
     assert first.status_code == 200
     assert first.json()["username"] == "worker-1"
-    assert first.json()["password"] == second.json()["password"]
+    assert first.json()["password"] != second.json()["password"]
     assert another_worker.status_code == 200
     assert another_worker.json()["password"] != first.json()["password"]
-    assert admin.users["worker-1"] == first.json()["password"]
+    assert admin.users["worker-1"] == second.json()["password"]
+    assert second.json()["password"] != first.json()["password"]
     assert invalid.status_code == 404
+
+
+def test_startup_provisions_all_worker_credentials(tmp_path):
+    store = CredentialStore(str(tmp_path / "state.db"))
+    admin = FakeAdmin()
+    app = create_app(store, admin, FakeMonitor())
+
+    with TestClient(app):
+        pass
+
+    assert set(admin.users) == {
+        "message_monitor",
+        "worker-1",
+        "worker-2",
+        "worker-3",
+        "worker-4",
+        "worker-5",
+    }
+    for number in range(1, 6):
+        worker_id = f"worker-{number}"
+        username, password = store.get_or_create(worker_id)
+        assert username == worker_id
+        assert admin.users[worker_id] == password
 
 
 def test_health_route_stays_available_without_browser_interface(tmp_path):

@@ -41,6 +41,12 @@ replicate de EMQX. Un API key identic este bootstrapped pe fiecare nod.
 Pentru fiecare worker, serverul generează o parolă aleatoare, stocată persistent
 în volumul `server_data`. Credential-urile worker-ilor se transmit doar prin
 rețeaua internă Docker.
+La pornire, serverul creează sau sincronizează credentialele pentru toți cei
+cinci workeri în EMQX. Astfel, toate identitățile sunt disponibile indiferent
+care workeri s-au conectat anterior sau pe care nod EMQX sunt redirecționați.
+La fiecare cerere de conectare/reconectare, serverul generează o parolă nouă
+pentru worker, o înlocuiește în SQLite și o sincronizează în EMQX. Parola veche
+nu mai este păstrată ca alternativă.
 Endpoint-ul intern de provisionare cere `WORKER_PROVISION_TOKEN`; schimbă și
 această valoare în `.env` înainte de a expune serverul.
 

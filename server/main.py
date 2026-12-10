@@ -50,6 +50,20 @@ class CredentialStore:
             )
             return username, password
 
+    def rotate_password(self, worker_id: str) -> tuple[str, str]:
+        username = worker_id
+        password = secrets.token_urlsafe(32)
+        with sqlite3.connect(self.path) as connection:
+            connection.execute(
+                """
+                INSERT INTO credentials (worker_id, username, password)
+                VALUES (?, ?, ?)
+                ON CONFLICT(worker_id) DO UPDATE SET password = excluded.password
+                """,
+                (worker_id, username, password),
+            )
+        return username, password
+
 class EMQXAdmin:
     def __init__(self):
         self.base_url = os.getenv("EMQX_API_URL", "http://localhost:18083/api/v5")
@@ -91,6 +105,13 @@ class EMQXAdmin:
         endpoint = f"{self.base_url}/authentication/{self.authenticator_id}/users/{encoded_username}"
         response = httpx.get(endpoint, auth=self.auth, timeout=10)
         if response.status_code == 200:
+            response = httpx.put(
+                endpoint,
+                auth=self.auth,
+                json={"password": password},
+                timeout=10,
+            )
+            response.raise_for_status()
             return
         if response.status_code != 404:
             response.raise_for_status()
@@ -175,6 +196,10 @@ def create_app(
                 MONITOR_USER,
                 os.getenv("MQTT_MONITOR_PASSWORD", "local-monitor-change-me"),
             )
+            for number in range(1, WORKER_COUNT + 1):
+                worker_id = f"worker-{number}"
+                username, password = state_store.get_or_create(worker_id)
+                emqx_admin.ensure_user(username, password)
             monitor_client.start()
         except Exception:
             logger.exception("Server initialization failed")
@@ -208,12 +233,12 @@ def create_app(
         valid_workers = {f"worker-{number}" for number in range(1, WORKER_COUNT + 1)}
         if worker_id not in valid_workers:
             raise HTTPException(status_code=404, detail="Unknown worker")
-        username, password = state_store.get_or_create(worker_id)
+        username, password = state_store.rotate_password(worker_id)
         try:
             emqx_admin.ensure_user(username, password)
         except (httpx.HTTPError, RuntimeError):
-            logger.exception("Could not provision EMQX credentials for %s", worker_id)
-            raise HTTPException(status_code=503, detail="MQTT credential provisioning failed")
+            logger.exception("Could not rotate EMQX credentials for %s", worker_id)
+            raise HTTPException(status_code=503, detail="MQTT credential rotation failed")
         return {
             "username": username,
             "password": password,
